@@ -165,7 +165,7 @@ def calculate_layout_rows(df_month):
     max_row = max(lanes.keys()) + 1 if lanes else 0
     return layout_map, max_row
 
-SCHEDULE_TYPE_OPTIONS = ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타"]
+SCHEDULE_TYPE_OPTIONS = ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타", "하계"]
 SCHEDULE_SHIFT_OPTIONS = ["자동", "오전", "오후", "휴무", "기타"]
 
 # [추가] 개인 현황 목록에서 "수정" 눌렀을 때 뜨는 패널. session_state 기반 진짜 버튼이라
@@ -426,7 +426,7 @@ def _render_total_view(input_func=None):
         if st.session_state.get('auth_status') == 'admin':
             _render_quick_input_button(input_func)
     with c_legend:
-        types = ["휴무", "교육", "경조사", "징계", "당일 해지", "병가", "휴직", "기타"]
+        types = ["휴무", "교육", "경조사", "징계", "당일 해지", "병가", "휴직", "기타", "하계"]
         legend_html = "<div style='display:flex; flex-wrap:wrap; gap:5px; align-items:center; justify-content:flex-end; height:100%;'>"
         for t in types:
             c = utils.get_type_color(t)
