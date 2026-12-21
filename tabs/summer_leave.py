@@ -1,4 +1,5 @@
 import re
+from datetime import date
 import streamlit as st
 import pandas as pd
 import utils
@@ -149,17 +150,15 @@ def render_summer_leave_tab():
         hire_dt = _parse_hire_date(row.get("hire_date", "")) if has_hire_col else None
         if hire_dt is None:
             hire_display = "미등록"
-            grant_days = None
         else:
             hire_display = hire_dt.strftime("%Y-%m-%d")
-            grant_days = 2 if today_date >= _one_year_later(hire_dt) else 0
 
         driver_rows.append({
             "name": name,
             "name_norm": name_norm,
             "group": cur_grp,
+            "hire_dt": hire_dt,
             "hire_display": hire_display,
-            "grant": grant_days,
             "resigned": resigned,
         })
 
@@ -175,6 +174,8 @@ def render_summer_leave_tab():
     with f4:
         st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
         exclude_resigned = st.checkbox("퇴사자 제외", value=True, key="summer_leave_exclude_resigned")
+
+    ref_date = min(today_date, date(selected_year, 12, 31))
 
     y_prefix = f"{selected_year}-"
     usage_by_norm = {}
@@ -254,15 +255,23 @@ def render_summer_leave_tab():
         total_other += other_cnt
         total_used += used_cnt
 
-        if d["grant"] is None:
+        if d["hire_dt"] is None:
+            grant_display = "-"
             grant_disp = "-"
             remain_disp = "-"
         else:
-            grant_disp = f"{d['grant']}일"
-            if d["grant"] > 0:
+            one_year_date = _one_year_later(d["hire_dt"])
+            if one_year_date.year < selected_year:
+                grant_date = date(selected_year, 1, 1)
+            else:
+                grant_date = one_year_date
+            grant_display = grant_date.strftime("%Y-%m-%d")
+            grant_days = 2 if grant_date <= ref_date else 0
+            grant_disp = f"{grant_days}일"
+            if grant_days > 0:
                 eligible_count += 1
-            total_grant += d["grant"]
-            rem = d["grant"] - used_cnt
+            total_grant += grant_days
+            rem = grant_days - used_cnt
             total_remain += rem
             remain_disp = f"{rem}일"
 
@@ -270,6 +279,7 @@ def render_summer_leave_tab():
             "소속 조": d["group"],
             "이름": d["name"],
             "입사일": d["hire_display"],
+            "발생일": grant_display,
             "부여": grant_disp,
             "오전 사용": am_cnt,
             "오후 사용": pm_cnt,
