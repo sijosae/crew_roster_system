@@ -14,7 +14,7 @@ import re
 # 1. 전역 상수 및 공통 설정
 # ==========================================
 WEEKDAY_KOREAN = ["월", "화", "수", "목", "금", "토", "일"]
-SORT_ORDER = {"휴무": 1, "교육": 2, "경조사": 3, "징계": 4, "당일 해지": 5, "기타": 6, "휴직": 7, "병가": 8}
+SORT_ORDER = {"휴무": 1, "교육": 2, "경조사": 3, "징계": 4, "당일 해지": 5, "기타": 6, "휴직": 7, "병가": 8, "하계": 9}
 kr_holidays = holidays.KR()
 
 def get_kst_now():
@@ -28,6 +28,7 @@ def get_type_color(type_name):
         "휴무": "#00592D", "교육": "#8c6b4a", "경조사": "#1F3994", 
         "징계": "#000000", "당일 해지": "#8B0000", "병가": "#A52A2A", 
         "휴직": "#D2691E", "육아휴직": "#D2691E", "기타": "#363636",
+        "하계": "#B8860B",
         "실제근무_본인": "#1e88e5",
         "실제근무_대운": "#8e24aa",
         "감차휴무": "#00592D"
@@ -406,9 +407,9 @@ def _cleanup_old_audit_log():
         ws.clear()
         all_new = [headers] + kept_rows
         try:
-            ws.update(values=all_new, range_name="A1", value_input_option='USER_ENTERED')
+            ws.update(values=all_new, range_name="A1", value_input_option='RAW')
         except TypeError:
-            ws.update("A1", all_new, value_input_option='USER_ENTERED')
+            ws.update("A1", all_new, value_input_option='RAW')
         clear_cache_after_save(AUDIT_LOG_SHEET)
     except Exception:
         pass
@@ -431,7 +432,7 @@ def record_audit(action, summary, before=None, after=None):
             json.dumps(after, ensure_ascii=False) if after is not None else "",
             ""
         ]
-        ws.append_row(row, value_input_option='USER_ENTERED')
+        ws.append_row(row, value_input_option='RAW')
         clear_cache_after_save(AUDIT_LOG_SHEET)
         return entry_id
     except Exception:
@@ -530,7 +531,7 @@ def _restore_rows(sheet_name, rows):
     ws = sh.worksheet(sheet_name)
     headers = ws.row_values(1)
     values = [[r.get(h, "") for h in headers] for r in rows]
-    ws.append_rows(values, value_input_option='USER_ENTERED')
+    ws.append_rows(values, value_input_option='RAW')
     clear_cache_after_save(sheet_name)
 
 def _overwrite_row(sheet_name, row_dict):
@@ -613,7 +614,7 @@ def save_range_batch(name_list, start, end, type, shift, note):
     if rows_to_add:
         sh = get_db_connection()
         ws = sh.worksheet("schedules")
-        ws.append_rows(rows_to_add, value_input_option='USER_ENTERED')
+        ws.append_rows(rows_to_add, value_input_option='RAW')
         clear_cache_after_save("schedules")
         headers = ['id', 'name', 'date', 'type', 'note', 'created_at', 'shift']
         after_rows = [dict(zip(headers, r)) for r in rows_to_add]
@@ -627,7 +628,7 @@ def add_company_event(date, title):
     created_at = now_kst.strftime("%Y-%m-%d")
     row_id = now_kst.strftime("%y%m%d%H%M%S")
     data = [[str(row_id), str(date), str(title), str(created_at)]]
-    ws.append_rows(data, value_input_option='USER_ENTERED')
+    ws.append_rows(data, value_input_option='RAW')
     clear_cache_after_save("company_events")
     record_audit("event_create", f"행사 등록: {title}",
                   after=[{'id': row_id, 'date': str(date), 'title': str(title), 'created_at': created_at}])
@@ -736,9 +737,9 @@ def _save_work_history_year_group(year, df_new_year):
     data_to_write = df_final.fillna("").astype(str).values.tolist()
     all_values = header + data_to_write
     try:
-        ws.update(values=all_values, range_name="A1", value_input_option='USER_ENTERED')
+        ws.update(values=all_values, range_name="A1", value_input_option='RAW')
     except TypeError:
-        ws.update("A1", all_values, value_input_option='USER_ENTERED')
+        ws.update("A1", all_values, value_input_option='RAW')
     clear_cache_after_save(sheet_name)
     return len(df_new_year)
 
@@ -902,9 +903,9 @@ def clean_work_history_garbage(year):
     ws.clear()
     data_to_write = [headers] + df_clean.fillna("").astype(str).values.tolist()
     try:
-        ws.update(values=data_to_write, range_name="A1", value_input_option='USER_ENTERED')
+        ws.update(values=data_to_write, range_name="A1", value_input_option='RAW')
     except TypeError:
-        ws.update("A1", data_to_write, value_input_option='USER_ENTERED')
+        ws.update("A1", data_to_write, value_input_option='RAW')
     clear_cache_after_save(sheet_name)
     return removed, before
 
@@ -1436,9 +1437,9 @@ def get_admin_memo():
     except gspread.exceptions.WorksheetNotFound:
         ws = sh.add_worksheet(title="admin_memo", rows=10, cols=2)
         try:
-            ws.update(values=[[""]], range_name="A1", value_input_option='USER_ENTERED')
+            ws.update(values=[[""]], range_name="A1", value_input_option='RAW')
         except:
-            ws.update("A1", [[""]], value_input_option='USER_ENTERED')
+            ws.update("A1", [[""]], value_input_option='RAW')
     
     val = ws.acell('A1').value
     return val if val else ""
@@ -1451,9 +1452,9 @@ def save_admin_memo(text):
         ws = sh.add_worksheet(title="admin_memo", rows=10, cols=2)
     
     try:
-        ws.update(values=[[text]], range_name="A1", value_input_option='USER_ENTERED')
+        ws.update(values=[[text]], range_name="A1", value_input_option='RAW')
     except:
-        ws.update("A1", [[text]], value_input_option='USER_ENTERED')
+        ws.update("A1", [[text]], value_input_option='RAW')
 
 # ... (기존 코드들) ...
 
@@ -1475,35 +1476,38 @@ def verify_admin_password(input_pw):
     return False
 
 # [추가] 스케줄 삭제 함수 (조건 매칭)
-def delete_schedule_event(date_str, name, type_str):
+def delete_schedule_event(date_str, name, type_str, _skip_audit=False):
     sh = get_db_connection()
     ws = sh.worksheet("schedules")
-    
-    # 모든 데이터 가져오기
-    # (행 번호를 알아야 삭제 가능하므로 cell 객체 검색보다 전체 로드 후 매칭이 안전할 수 있음)
-    # 하지만 데이터가 많아지면 느려지므로, 여기서는 텍스트 검색을 활용
-    
+
     try:
-        # 날짜로 먼저 필터링 (날짜열: C열, 인덱스 3)
-        cell_list = ws.findall(date_str)
-        
+        all_values = ws.get_all_values()
+        if len(all_values) < 2:
+            return False
+
+        headers = all_values[0]
         target_row = None
-        for cell in cell_list:
-            # 해당 행의 이름(B열)과 타입(D열) 확인
-            row_val = ws.row_values(cell.row)
+        before_row = None
+
+        for row_idx, row_val in enumerate(all_values[1:], start=2):
             # row_val[1] = Name, row_val[2] = Date, row_val[3] = Type
-            if len(row_val) > 3:
-                if row_val[1] == name and row_val[3] == type_str:
-                    target_row = cell.row
-                    break
-        
+            if len(row_val) > 3 and row_val[1] == name and row_val[2] == date_str and row_val[3] == type_str:
+                target_row = row_idx
+                before_row = dict(zip(headers, row_val))
+                break
+
         if target_row:
             ws.delete_rows(target_row)
             clear_cache_after_save("schedules")
+            if not _skip_audit and before_row:
+                record_audit(
+                    "schedule_delete",
+                    f"schedules 1건 삭제 ({name}, {date_str}, {type_str})",
+                    before=[before_row]
+                )
             return True
-        else:
-            return False
-            
+        return False
+
     except Exception as e:
         st.error(f"삭제 중 오류 발생: {e}")
         return False
