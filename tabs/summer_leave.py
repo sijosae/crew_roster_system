@@ -113,16 +113,9 @@ def render_summer_leave_tab():
     h_dict = _build_group_history_dict(gh_df)
     today_str = today_date.strftime("%Y-%m-%d")
 
-    year_set = {current_year - 1, current_year, current_year + 1}
-    if sched_df is not None and not sched_df.empty and "date" in sched_df.columns:
-        for d_val in sched_df["date"].dropna().astype(str):
-            m = re.match(r"^(\d{4})-", d_val.strip())
-            if m:
-                y = int(m.group(1))
-                if 2000 <= y <= 2100:
-                    year_set.add(y)
-    year_options = sorted(year_set)
-    default_year_idx = year_options.index(current_year) if current_year in year_options else len(year_options) - 1
+    year_options = list(range(2027, max(2027, current_year) + 2))
+    default_year = max(2027, current_year)
+    default_year_idx = year_options.index(default_year)
 
     driver_rows = []
     group_set = set()
