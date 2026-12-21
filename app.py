@@ -2,7 +2,7 @@ import streamlit as st
 import extra_streamlit_components as stx
 import utils
 # 탭 모듈 임포트
-from tabs import total_status, individual, input_mgr, driver_mgr, search, logs
+from tabs import total_status, individual, input_mgr, driver_mgr, search, logs, summer_leave
 
 def main():
     st.set_page_config(page_title="우진교통 배차 관리 시스템", layout="wide")
@@ -111,13 +111,14 @@ def main():
             utils.log_login_access(pending_uid, st.session_state.get('user_name'))
 
         if st.session_state['auth_status'] == 'admin':
-            t1, t2, t3, t4, t5, t6 = st.tabs(["📅 휴무 현황", "👤 근무 현황", "📝 입력/배차", "⚙️ 승무원", "📊 조회", "🔧 시스템"])
+            t1, t2, t3, t4, t5, t6, t7 = st.tabs(["📅 휴무 현황", "👤 근무 현황", "📝 입력/배차", "⚙ 승무원", "📊 조회", "🌴 하계휴가", "🔧 시스템"])
             with t1: total_status.render_calendar_tab(input_mgr.render_quick_input_content)
             with t2: individual.render_individual_calendar_tab()
             with t3: input_mgr.render_input_tab()
             with t4: driver_mgr.render_driver_manage_tab()
             with t5: search.render_view_manage_tab()
-            with t6: logs.render_log_tab()
+            with t6: summer_leave.render_summer_leave_tab()
+            with t7: logs.render_log_tab()
         else:
             t1, t2, t3 = st.tabs(["📅 휴무 현황", "👤 근무 현황", "📊 조회"])
             with t1: total_status.render_calendar_tab(None)
