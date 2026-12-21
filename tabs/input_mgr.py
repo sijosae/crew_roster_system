@@ -26,7 +26,7 @@ def _render_quick_schedule(modal_slot):
     rng = st.date_input("기간", [], help="시작/종료일 선택", key="quick_range")
 
     c1, c2 = st.columns(2)
-    with c1: typ = st.selectbox("구분", ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타"], key="quick_type")
+    with c1: typ = st.selectbox("구분", ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타", "하계"], key="quick_type")
     with c2: sft = st.selectbox("근무", ["자동", "오전", "오후", "휴무", "기타"], key="quick_shift")
     nte = st.text_input("비고", key="quick_note")
 
@@ -105,7 +105,7 @@ def _render_leave_register():
             names_str = st.text_area("이름 (엔터 구분)", height=180, key="tab_names")
         with c2:
             rng = st.date_input("기간", [], help="시작/종료일 선택", key="tab_range")
-            typ = st.selectbox("구분", ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타"], key="tab_type")
+            typ = st.selectbox("구분", ["휴무", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타", "하계"], key="tab_type")
             sft = st.selectbox("근무", ["자동", "오전", "오후", "휴무", "기타"], key="tab_shift")
         nte = st.text_input("비고", key="tab_note")
 
