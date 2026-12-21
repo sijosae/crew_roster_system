@@ -120,10 +120,11 @@ def main():
             with t6: summer_leave.render_summer_leave_tab()
             with t7: logs.render_log_tab()
         else:
-            t1, t2, t3 = st.tabs(["📅 휴무 현황", "👤 근무 현황", "📊 조회"])
+            t1, t2, t3, t4  = st.tabs(["📅 휴무 현황", "👤 근무 현황", "📊 조회", "🌴 하계휴가"])
             with t1: total_status.render_calendar_tab(None)
             with t2: individual.render_individual_calendar_tab()
             with t3: search.render_public_search_tab()
-
+            with t4: summer_leave.render_summer_leave_tab()
+                
 if __name__ == '__main__':
     main()
