@@ -132,38 +132,39 @@ def render_individual_calendar_tab():
         </div>
         """, unsafe_allow_html=True)
         # 하계유급휴가 요약
-        hire_date_display, grant_date_display, summer_grant = "미등록", "-", None
-        if 'hire_date' in drivers.columns:
-            _drv_row = drivers[drivers['name'].astype(str).map(utils.norm_name) == target_norm]
-            _raw_hire = str(_drv_row.iloc[0].get('hire_date', '')).strip() if not _drv_row.empty else ''
-            if _raw_hire and _raw_hire.lower() not in ('nan', 'none', 'nat'):
-                try:
-                    _hire_dt = pd.to_datetime(_raw_hire).date()
-                    hire_date_display = _hire_dt.strftime("%Y-%m-%d")
+        if year >= 2027:
+            hire_date_display, grant_date_display, summer_grant = "미등록", "-", None
+            if 'hire_date' in drivers.columns:
+                _drv_row = drivers[drivers['name'].astype(str).map(utils.norm_name) == target_norm]
+                _raw_hire = str(_drv_row.iloc[0].get('hire_date', '')).strip() if not _drv_row.empty else ''
+                if _raw_hire and _raw_hire.lower() not in ('nan', 'none', 'nat'):
                     try:
-                        _one_year = _hire_dt.replace(year=_hire_dt.year + 1)
-                    except ValueError:
-                        _one_year = _hire_dt.replace(year=_hire_dt.year + 1, month=2, day=28)
-                    _ref_date = min(now.date(), date(year, 12, 31))
-                    if _one_year.year < year:
-                        _grant_date = date(year, 1, 1)
-                    else:
-                        _grant_date = _one_year
-                    grant_date_display = _grant_date.strftime("%Y-%m-%d")
-                    summer_grant = 2 if _grant_date <= _ref_date else 0
-                except Exception:
-                    hire_date_display, grant_date_display, summer_grant = "미등록", "-", None
-        summer_used = int(((df_plan['name'].astype(str).map(utils.norm_name) == target_norm) & (df_plan['type'].astype(str).str.strip() == '하계') & (df_plan['date'].astype(str).str.startswith(y_filter))).sum()) if not df_plan.empty and {'name', 'type', 'date'}.issubset(df_plan.columns) else 0
-        if summer_grant is None:
-            summer_grant_txt = "-"
-            summer_remain_html = "<span style='color:#666; font-weight:bold;'>-</span>"
-        else:
-            summer_remain = summer_grant - summer_used
-            summer_grant_txt = f"{summer_grant}일"
-            _rem_color = "#D32F2F" if summer_remain < 0 else "#2E7D32"
-            summer_remain_html = f"<span style='color:{_rem_color}; font-weight:bold;'>{summer_remain}일</span>"
+                        _hire_dt = pd.to_datetime(_raw_hire).date()
+                        hire_date_display = _hire_dt.strftime("%Y-%m-%d")
+                        try:
+                            _one_year = _hire_dt.replace(year=_hire_dt.year + 1)
+                        except ValueError:
+                            _one_year = _hire_dt.replace(year=_hire_dt.year + 1, month=2, day=28)
+                        _ref_date = min(now.date(), date(year, 12, 31))
+                        if _one_year.year < year:
+                            _grant_date = date(year, 1, 1)
+                        else:
+                            _grant_date = _one_year
+                        grant_date_display = _grant_date.strftime("%Y-%m-%d")
+                        summer_grant = 2 if _grant_date <= _ref_date else 0
+                    except Exception:
+                        hire_date_display, grant_date_display, summer_grant = "미등록", "-", None
+            summer_used = int(((df_plan['name'].astype(str).map(utils.norm_name) == target_norm) & (df_plan['type'].astype(str).str.strip() == '하계') & (df_plan['date'].astype(str).str.startswith(y_filter))).sum()) if not df_plan.empty and {'name', 'type', 'date'}.issubset(df_plan.columns) else 0
+            if summer_grant is None:
+                summer_grant_txt = "-"
+                summer_remain_html = "<span style='color:#666; font-weight:bold;'>-</span>"
+            else:
+                summer_remain = summer_grant - summer_used
+                summer_grant_txt = f"{summer_grant}일"
+                _rem_color = "#D32F2F" if summer_remain < 0 else "#2E7D32"
+                summer_remain_html = f"<span style='color:{_rem_color}; font-weight:bold;'>{summer_remain}일</span>"
 
-        st.markdown(f"<div style='display:flex; justify-content:center; margin-bottom:15px;'><div style='background:#E8F5E9; padding:10px 20px; border-radius:10px; text-align:center; border:1px solid #A5D6A7; max-width:100%; box-sizing:border-box;'><div style='font-size:12px; font-weight:bold; color:#2E7D32;'>🌴 하계유급휴가</div><div style='font-size:14px; word-break:keep-all;'>입사일 <span style='font-weight:bold;'>{hire_date_display}</span> | 발생일 <span style='font-weight:bold;'>{grant_date_display}</span> | 부여 <span style='font-weight:bold;'>{summer_grant_txt}</span> | 사용일 <span style='font-weight:bold;'>{summer_used}일</span> | 잔여일 {summer_remain_html}</div></div></div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='display:flex; justify-content:center; margin-bottom:15px;'><div style='background:#E8F5E9; padding:10px 20px; border-radius:10px; text-align:center; border:1px solid #A5D6A7; max-width:100%; box-sizing:border-box;'><div style='font-size:12px; font-weight:bold; color:#2E7D32;'>🌴 하계유급휴가</div><div style='font-size:14px; word-break:keep-all;'>입사일 <span style='font-weight:bold;'>{hire_date_display}</span> | 발생일 <span style='font-weight:bold;'>{grant_date_display}</span> | 부여 <span style='font-weight:bold;'>{summer_grant_txt}</span> | 사용일 <span style='font-weight:bold;'>{summer_used}일</span> | 잔여일 {summer_remain_html}</div></div></div>", unsafe_allow_html=True)
         
         cols = st.columns(7)
         for w in utils.WEEKDAY_KOREAN:
