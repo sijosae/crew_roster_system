@@ -110,13 +110,15 @@ def _render_yearly_stats_logic():
         return
 
     year = st.session_state.search_stat_year
-    # [최적화] 무관한 시트 2개를 동시에 요청 + work_history는 선택된 연도 시트만 읽음
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as _ex:
+    # [최적화] 무관한 시트 3개를 동시에 요청 + work_history는 선택된 연도 시트만 읽음
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as _ex:
         _f_drivers = _ex.submit(utils.load_data, "drivers")
         _f_work = _ex.submit(utils.load_work_history_for_year, year)
+        _f_rules = _ex.submit(utils.get_reduction_rules)
         try:
             df_drivers = _f_drivers.result()
             df_work = _f_work.result()
+            reduction_rules = _f_rules.result()
         except Exception as e:
             st.error(f"❌ 데이터 로딩 중 오류가 발생했습니다: {e}")
             st.stop()
@@ -125,21 +127,67 @@ def _render_yearly_stats_logic():
     sorted_drivers = df_drivers.sort_values(by='name')['name'].tolist()
     if not df_work.empty:
         df_work = df_work.copy()
+        df_work = df_work[~utils._work_history_garbage_mask(df_work)].copy()
         df_work['dt'] = pd.to_datetime(df_work['date'], errors='coerce')
-        df_year = df_work[(df_work['dt'].dt.year == year) & (df_work['shift'].isin(['오전', '오후']))]
-    else: df_year = pd.DataFrame()
+        df_year = df_work[(df_work['dt'].dt.year == year) & (df_work['shift'].isin(['오전', '오후']))].copy()
+        if not df_year.empty:
+            df_year['date'] = df_year['dt'].dt.strftime('%Y-%m-%d')
+            car_col = df_year['car'] if 'car' in df_year.columns else pd.Series([''] * len(df_year), index=df_year.index)
+            route_col = df_year['route'] if 'route' in df_year.columns else pd.Series([''] * len(df_year), index=df_year.index)
+            seq_col = df_year['seq'] if 'seq' in df_year.columns else pd.Series([''] * len(df_year), index=df_year.index)
+            is_sub_col = df_year['is_sub'] if 'is_sub' in df_year.columns else pd.Series([''] * len(df_year), index=df_year.index)
+            keep_mask = []
+            for d_str, car_v, route_v, seq_v, sub_v in zip(
+                df_year['date'], car_col, route_col, seq_col, is_sub_col
+            ):
+                is_sub = str(sub_v).strip().upper() in ('Y', 'TRUE', '1')
+                if str(car_v).strip() == '감차':
+                    keep_mask.append(False)
+                elif (not is_sub) and utils.is_reduction_target(d_str, str(route_v).strip(), str(seq_v).strip(), reduction_rules):
+                    keep_mask.append(False)
+                else:
+                    keep_mask.append(True)
+            df_year = df_year[keep_mask].copy()
+        if not df_year.empty:
+            df_year['name_key'] = df_year['name'].astype(str).map(utils.norm_name)
+    else:
+        df_year = pd.DataFrame()
+
+    # [검증] 동일 날짜 2건 이상 중복/이중 근무 감지 경고
+    if not df_year.empty:
+        dup_mask = df_year.duplicated(subset=['name_key', 'date'], keep=False)
+        dup_df = df_year[dup_mask].copy()
+        if not dup_df.empty:
+            dup_combos = dup_df[['name_key', 'date']].drop_duplicates().shape[0]
+            st.warning(f"⚠️ 동일 날짜에 2건 이상 근무 기록이 있는 오류 데이터가 **{dup_combos}건(총 {len(dup_df)}행)** 발견되었습니다. 아래 목록을 확인해 수정해 주세요.")
+            with st.expander(f"🔎 동일 날짜 중복/이중 근무 상세 ({len(dup_df)}행)", expanded=False):
+                disp_cols = ['date', 'name', 'shift', 'route', 'car', 'is_sub']
+                for c in disp_cols:
+                    if c not in dup_df.columns:
+                        dup_df[c] = ''
+                dup_disp = dup_df[disp_cols].sort_values(by=['date', 'name', 'shift']).rename(
+                    columns={
+                        'date': '날짜',
+                        'name': '이름',
+                        'shift': '근무조',
+                        'route': '노선',
+                        'car': '차량',
+                        'is_sub': '대운 여부',
+                    }
+                )
+                st.dataframe(dup_disp, use_container_width=True, hide_index=True)
 
     # [최적화] 승무원 358명 x 12개월을 매번 필터링하던 걸 -> groupby로 한 번에 집계 (13,000+회 필터 호출 제거)
     if not df_year.empty:
-        df_year = df_year.copy()
         df_year['month'] = df_year['dt'].dt.month
-        pivot = df_year.groupby(['name', 'month']).size().unstack(fill_value=0).reindex(columns=range(1, 13), fill_value=0)
+        pivot = df_year.groupby(['name_key', 'month'])['date'].nunique().unstack(fill_value=0).reindex(columns=range(1, 13), fill_value=0)
     else:
         pivot = pd.DataFrame(columns=range(1, 13))
 
     for name in sorted_drivers:
         row_data = {"이름": name}
-        counts = pivot.loc[name] if name in pivot.index else None
+        name_key = utils.norm_name(name)
+        counts = pivot.loc[name_key] if name_key in pivot.index else None
         total_year = 0
         for m in range(1, 13):
             cnt = int(counts[m]) if counts is not None else 0
