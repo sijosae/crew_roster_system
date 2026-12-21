@@ -170,6 +170,64 @@ def _render_roster_upload():
                     st.error(f"실패: {e}")
                     st.code(traceback.format_exc())
 
+    st.divider()
+    st.markdown("### 🔍 배차일지 ↔ 근무배치표 대조 검증")
+    st.caption("미리보기 전용 기능입니다. 업로드한 파일은 DB에 저장되지 않습니다.")
+    c_v1, c_v2 = st.columns(2)
+    with c_v1:
+        v_roster_files = st.file_uploader(
+            "배차일지 엑셀 파일 (다중 선택 가능)",
+            type=['xlsx', 'xlsm'],
+            accept_multiple_files=True,
+            key="verify_roster_files",
+        )
+    with c_v2:
+        v_shift_file = st.file_uploader(
+            "근무배치표 엑셀 파일 (단일 파일)",
+            type=['xlsx', 'xlsm'],
+            key="verify_shift_file",
+        )
+
+    if v_roster_files and v_shift_file:
+        if st.button("대조 검증 실행", key="btn_run_roster_verify"):
+            with st.spinner("배차일지와 근무배치표를 대조 검증 중..."):
+                try:
+                    v_dfs = [utils.parse_roster_excel(f) for f in v_roster_files]
+                    v_roster_df = pd.concat(v_dfs, ignore_index=True) if v_dfs else pd.DataFrame()
+                    v_shift_df = utils.parse_shift_roster_excel(v_shift_file)
+                    v_rules = utils.get_reduction_rules()
+                    res = utils.compare_roster_and_shift_table(v_roster_df, v_shift_df, v_rules)
+                    sm = res['summary']
+
+                    m1, m2, m3, m4, m5, m6 = st.columns(6)
+                    m1.metric("총 인·일", sm['total_person_days'])
+                    m2.metric("실운행 일치(오전/오후)", f"{sm['match_work_am']}/{sm['match_work_pm']}")
+                    m3.metric("양쪽 비근무", sm['match_off'])
+                    m4.metric("감차 정상 분리", sm['reduction_separated'])
+                    m5.metric("비감차 실제 불일치", sm['real_mismatch'])
+                    m6.metric("오타·괄호·공백 경고", sm['name_warning'])
+
+                    st.markdown("#### 📊 개인별 총 근무일수 대조표")
+                    if not res['per_driver'].empty:
+                        st.dataframe(res['per_driver'], use_container_width=True, hide_index=True)
+                    else:
+                        st.info("표시할 개인별 대조 데이터가 없습니다.")
+
+                    with st.expander(f"🔎 상세 내역 보기 (비감차 불일치 {sm['real_mismatch']}건 / 이름 경고 {sm['name_warning']}건)", expanded=False):
+                        st.markdown("**비감차 실제 불일치**")
+                        if not res['mismatches'].empty:
+                            st.dataframe(res['mismatches'], use_container_width=True, hide_index=True)
+                        else:
+                            st.success("비감차 실제 불일치 내역이 없습니다.")
+                        st.markdown("**오타·괄호·공백 경고**")
+                        if not res['warnings'].empty:
+                            st.dataframe(res['warnings'], use_container_width=True, hide_index=True)
+                        else:
+                            st.success("오타·괄호·공백 경고가 없습니다.")
+                except Exception as e:
+                    st.error(f"대조 검증 실패: {e}")
+                    st.code(traceback.format_exc())
+
 # --- 4. 감차 규칙 설정 ---
 def _render_reduction_rules():
     st.write("### 🛑 운행 감축(Reduction) 규칙 설정")
