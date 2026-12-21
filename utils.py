@@ -716,18 +716,31 @@ def _save_work_history_year_group(year, df_new_year):
     for c in WORK_HISTORY_REQUIRED_COLS:
         if c not in df_new_year.columns: df_new_year[c] = ""
         if c not in df_old.columns: df_old[c] = ""
-    df_new_year = df_new_year[WORK_HISTORY_REQUIRED_COLS]
+    df_new_year = df_new_year[WORK_HISTORY_REQUIRED_COLS].copy()
+    now_kst_str = get_kst_now().strftime("%Y-%m-%d %H:%M:%S")
+    df_new_year['updated_at'] = now_kst_str
+    df_new_year['is_sub'] = df_new_year['is_sub'].apply(
+        lambda v: 'TRUE' if str(v).strip().upper() in ('TRUE', 'Y', '1') else 'FALSE'
+    )
 
-    # [주의] 'name' 기준으로 중복 제거하면 안 됨: 같은 날 같은 근무에 어떤 사람이
-    # 다른 기사 대신 대운(대차)으로 다른 차량에 들어가는 경우, 그 사람 본인 고정 배차
-    # 기록과 (날짜,이름,근무)가 겹쳐서 대운 기록이 삭제되는 버그가 있었음.
-    # 차량(car)까지 포함해야 "같은 차/같은 날/같은 근무 = 한 건" 이라는 실제 의미와 일치함.
-    dedup_cols = ['date', 'car', 'shift']
+    dedup_cols = ['date', 'name', 'shift', 'car', 'is_sub']
     if df_old.empty:
         df_final = df_new_year.drop_duplicates(subset=dedup_cols, keep='last')
     else:
-        df_old = df_old[WORK_HISTORY_REQUIRED_COLS]
-        df_combined = pd.concat([df_old, df_new_year])
+        df_old = df_old[WORK_HISTORY_REQUIRED_COLS].copy()
+        df_old['is_sub'] = df_old['is_sub'].apply(
+            lambda v: 'TRUE' if str(v).strip().upper() in ('TRUE', 'Y', '1') else 'FALSE'
+        )
+        new_dates = df_new_year['date'].astype(str).str.strip()
+        valid_dates = new_dates[new_dates != ""]
+        if not valid_dates.empty:
+            min_date = valid_dates.min()
+            max_date = valid_dates.max()
+            old_dates = df_old['date'].astype(str).str.strip()
+            df_old_keep = df_old[(old_dates < min_date) | (old_dates > max_date)]
+        else:
+            df_old_keep = df_old
+        df_combined = pd.concat([df_old_keep, df_new_year], ignore_index=True)
         df_final = df_combined.drop_duplicates(subset=dedup_cols, keep='last')
 
     df_final = df_final.sort_values(by=['date', 'name'])
@@ -768,7 +781,8 @@ def _work_history_garbage_mask(df):
     car = df['car'].astype(str).str.strip() if 'car' in df.columns else empty
     route = df['route'].astype(str).str.strip() if 'route' in df.columns else empty
     car_num = pd.to_numeric(car, errors='coerce')
-    return (name == "") | car_num.isna() | (car_num < 5001) | (car_num > 5300) | (route.str.len() > 15)
+    is_valid_reduction = (car == "감차") & (name != "")
+    return (~is_valid_reduction) & ((name == "") | car_num.isna() | (car_num < 5001) | (car_num > 5300) | (route.str.len() > 15))
 
 def _work_history_year_sheets():
     sh = get_db_connection()
@@ -1147,19 +1161,34 @@ def is_holiday(date_obj):
 def is_holiday_or_weekend(date_obj):
     return date_obj.weekday() >= 5 or date_obj in kr_holidays
 
+_NON_NAME_TOKENS = {
+    "", "nan", "none", "감차", "휴차", "예비", "예비차", "결행", "운휴",
+    "정비", "수리", "점검", "검사", "폐차", "대차", "공차", "미배정", "없음", "X", "x", "-", "—"
+}
+
 def clean_driver_name(name):
-    if pd.isna(name): return "" 
+    if pd.isna(name): return ""
     s = str(name).strip()
     if s.lower() == "nan" or s == "": return ""
     s = s.replace("（", "(").replace("）", ")")
-    
-    # 괄호만 제거
+    s = s.replace("▶", "").replace("◀", "")
     s_removed = re.sub(r'\(.*?\)', '', s).strip()
-    if not s_removed: 
-        s_stripped = s.replace("(", "").replace(")", "").strip()
-        return s_stripped
-    
-    return s_removed
+    if not s_removed:
+        s_removed = s.replace("(", "").replace(")", "").strip()
+    # 숫자만 제거하되 A/B 접미사는 유지
+    m = re.match(r'^(.+?)([ABab])$', s_removed)
+    if m:
+        base = re.sub(r'[0-9]+', '', m.group(1)).strip()
+        return f"{base}{m.group(2).upper()}" if base else m.group(2).upper()
+    return re.sub(r'[0-9]+', '', s_removed).strip()
+
+def is_valid_sub_name(raw_name):
+    cleaned = clean_driver_name(raw_name)
+    if not cleaned or cleaned in _NON_NAME_TOKENS:
+        return False
+    if cleaned.lower() in _NON_NAME_TOKENS:
+        return False
+    return True
 
 def calculate_auto_shift(group_name, target_date_str):
     if not group_name or "조" not in group_name: return None
@@ -1379,51 +1408,49 @@ def parse_roster_excel(file):
                     
                     if pd.notnull(raw_car):
                         raw_car_str = str(raw_car).strip()
-                        digits = re.sub(r'[^0-9]', '', raw_car_str)
-                        
-                        # [절대 규칙] 숫자가 5001~5300 사이여야만 차량으로 인정
-                        if digits and (5001 <= int(digits) <= 5300):
-                            current_car = str(int(digits))
-                            last_car = current_car # 유효한 차량만 기억
+                        if "감차" in raw_car_str:
+                            current_car = "감차"
                         else:
-                            # 5001~5300이 아닌 숫자(예: 10대, 5명)는 아예 무시 -> 기억도 초기화
-                            # 이렇게 하면 "합계" 줄이 "5024"로 채워지는 것을 방지
-                            current_car = ""
-                            last_car = None
-                    
-                    # [Fill-down] 현재 줄이 비어있고, 윗줄이 유효했으면 채운다.
-                    if not current_car and last_car:
-                        current_car = last_car
-                    
-                    # [최종 확인] 유효한 차량번호(5001~5300)가 없으면 이 줄은 데이터가 아님 (삭제)
+                            digits = re.sub(r'[^0-9]', '', raw_car_str)
+                            # [절대 규칙] 숫자가 5001~5300 사이여야만 차량으로 인정
+                            if digits and (5001 <= int(digits) <= 5300):
+                                current_car = str(int(digits))
+                            else:
+                                current_car = ""
+
+                    # 빈 차량번호일 때 last_car fill-down 없이 제외
                     if not current_car:
                         continue
 
-                    # 4. 운전자 (필터 제거: 차량번호가 확실하므로 이름은 믿고 쓴다)
-                    am_fix = clean_driver_name(df_raw.iloc[curr_idx, side['am_fix']])
-                    am_sub = clean_driver_name(df_raw.iloc[curr_idx, side['am_sub']])
+                    # 4. 운전자 (비이름 대운 토큰 무시로 고정기사 보존, 숫자 제거하되 A/B 유지)
+                    raw_am_fix = df_raw.iloc[curr_idx, side['am_fix']]
+                    raw_am_sub = df_raw.iloc[curr_idx, side['am_sub']]
+                    am_fix = clean_driver_name(raw_am_fix)
+                    am_sub_valid = is_valid_sub_name(raw_am_sub)
+                    am_sub = clean_driver_name(raw_am_sub) if am_sub_valid else ""
                     am_final = am_sub if am_sub else am_fix
-                    
-                    pm_fix = clean_driver_name(df_raw.iloc[curr_idx, side['pm_fix']])
-                    pm_sub = clean_driver_name(df_raw.iloc[curr_idx, side['pm_sub']])
-                    pm_final = pm_sub if pm_sub else pm_fix
-                    
-                    # 이름 뒤 숫자만 제거 (혹시 모르니)
-                    if am_final: am_final = re.sub(r'[0-9]+', '', am_final).strip()
-                    if pm_final: pm_final = re.sub(r'[0-9]+', '', pm_final).strip()
 
-                    # 저장
-                    extracted_data.append({
-                        'date': current_date, 'name': am_final, 'shift': '오전', 
-                        'route': current_route, 'seq': current_seq, 'car': current_car, 
-                        'is_sub': bool(am_sub), 'orig_fix': am_fix
-                    })
-                    
-                    extracted_data.append({
-                        'date': current_date, 'name': pm_final, 'shift': '오후', 
-                        'route': current_route, 'seq': current_seq, 'car': current_car, 
-                        'is_sub': bool(pm_sub), 'orig_fix': pm_fix
-                    })
+                    raw_pm_fix = df_raw.iloc[curr_idx, side['pm_fix']]
+                    raw_pm_sub = df_raw.iloc[curr_idx, side['pm_sub']]
+                    pm_fix = clean_driver_name(raw_pm_fix)
+                    pm_sub_valid = is_valid_sub_name(raw_pm_sub)
+                    pm_sub = clean_driver_name(raw_pm_sub) if pm_sub_valid else ""
+                    pm_final = pm_sub if pm_sub else pm_fix
+
+                    # 빈 이름(am_final/pm_final) 저장 제외
+                    if am_final:
+                        extracted_data.append({
+                            'date': current_date, 'name': am_final, 'shift': '오전',
+                            'route': current_route, 'seq': current_seq, 'car': current_car,
+                            'is_sub': bool(am_sub), 'orig_fix': am_fix
+                        })
+
+                    if pm_final:
+                        extracted_data.append({
+                            'date': current_date, 'name': pm_final, 'shift': '오후',
+                            'route': current_route, 'seq': current_seq, 'car': current_car,
+                            'is_sub': bool(pm_sub), 'orig_fix': pm_fix
+                        })
                 except Exception:
                     continue
 
@@ -1511,3 +1538,238 @@ def delete_schedule_event(date_str, name, type_str, _skip_audit=False):
     except Exception as e:
         st.error(f"삭제 중 오류 발생: {e}")
         return False
+
+# ==========================================
+# 7. 근무배치표 파싱 및 배차일지 대조 검증
+# ==========================================
+def _normalize_shift_code(val):
+    if pd.isna(val):
+        return "", "비근무"
+    code = str(val).strip()
+    if not code or code.lower() == "nan":
+        return "", "비근무"
+    if "감차" in code:
+        return code, "감차"
+    if code in ("오전", "전", "A", "AM", "1"):
+        return code, "오전"
+    if code in ("오후", "후", "P", "PM", "2"):
+        return code, "오후"
+    if any(k in code for k in ("휴", "OFF", "off", "연차", "하계", "병가", "결근", "공가", "교육", "대휴")):
+        return code, "비근무"
+    return code, "기타"
+
+def parse_shift_roster_excel(file):
+    df_raw = pd.read_excel(file, header=None)
+    if df_raw.empty:
+        return pd.DataFrame(columns=['date', 'name', 'shift_code', 'expected_shift', 'raw_name'])
+
+    now = get_kst_now()
+    year, month = now.year, now.month
+    for r_idx in range(min(10, len(df_raw))):
+        row_txt = " ".join(str(x) for x in df_raw.iloc[r_idx].dropna().tolist())
+        m_ym = re.search(r'(20\d{2})\s*[-./년]\s*(\d{1,2})', row_txt)
+        if m_ym:
+            year, month = int(m_ym.group(1)), int(m_ym.group(2))
+            break
+
+    header_row = None
+    day_cols = {}
+    for r_idx in range(min(15, len(df_raw))):
+        found = {}
+        for c_idx in range(df_raw.shape[1]):
+            v = df_raw.iloc[r_idx, c_idx]
+            if pd.isna(v):
+                continue
+            s = str(v).strip().replace("일", "")
+            if s.isdigit() and 1 <= int(s) <= 31:
+                found[c_idx] = int(s)
+        if len(found) >= 15:
+            header_row = r_idx
+            day_cols = found
+            break
+
+    if header_row is None:
+        return pd.DataFrame(columns=['date', 'name', 'shift_code', 'expected_shift', 'raw_name'])
+
+    name_col = None
+    for c_idx in range(min(day_cols.keys()) if day_cols else 5):
+        col_header = str(df_raw.iloc[header_row, c_idx]).strip()
+        if any(k in col_header for k in ("성명", "이름", "기사", "승무원")):
+            name_col = c_idx
+            break
+    if name_col is None:
+        name_col = 1 if df_raw.shape[1] > 1 else 0
+
+    rows = []
+    for r_idx in range(header_row + 1, len(df_raw)):
+        raw_name_val = df_raw.iloc[r_idx, name_col]
+        if pd.isna(raw_name_val):
+            continue
+        raw_name = str(raw_name_val).strip()
+        if not raw_name or raw_name.lower() == "nan":
+            continue
+        cleaned = clean_driver_name(raw_name)
+        if not cleaned or cleaned in _NON_NAME_TOKENS:
+            continue
+        for c_idx, day_num in day_cols.items():
+            try:
+                d_str = datetime(year, month, day_num).strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+            code, expected = _normalize_shift_code(df_raw.iloc[r_idx, c_idx])
+            rows.append({
+                'date': d_str,
+                'name': cleaned,
+                'shift_code': code,
+                'expected_shift': expected,
+                'raw_name': raw_name,
+            })
+    return pd.DataFrame(rows)
+
+def compare_roster_and_shift_table(df_roster, df_shift, reduction_rules=None):
+    if reduction_rules is None:
+        reduction_rules = []
+    roster = df_roster.copy() if df_roster is not None and not df_roster.empty else pd.DataFrame(columns=['date', 'name', 'shift', 'route', 'seq', 'car', 'is_sub', 'orig_fix'])
+    shift_tbl = df_shift.copy() if df_shift is not None and not df_shift.empty else pd.DataFrame(columns=['date', 'name', 'shift_code', 'expected_shift', 'raw_name'])
+
+    warnings_list = []
+    for _, sr in shift_tbl.iterrows():
+        rn = str(sr.get('raw_name', '')).strip()
+        cn = str(sr.get('name', '')).strip()
+        if rn and cn and rn != cn:
+            warnings_list.append({
+                '날짜': sr.get('date', ''),
+                '구분': '근무배치표',
+                '원본이름': rn,
+                '정제이름': cn,
+                '상세': '괄호·기호·공백·숫자 포함',
+            })
+
+    roster_dates = set(roster['date'].astype(str).str.strip()) if not roster.empty else set()
+    shift_dates = set(shift_tbl['date'].astype(str).str.strip()) if not shift_tbl.empty else set()
+    all_dates = sorted((roster_dates & shift_dates) if (roster_dates and shift_dates) else (roster_dates | shift_dates))
+
+    shift_map = {}
+    shift_names = {}
+    for _, sr in shift_tbl.iterrows():
+        d = str(sr.get('date', '')).strip()
+        nm = str(sr.get('name', '')).strip()
+        k = norm_name(nm)
+        if not k or d not in all_dates:
+            continue
+        shift_names.setdefault(k, nm)
+        shift_map[(d, k)] = (str(sr.get('shift_code', '')).strip(), str(sr.get('expected_shift', '비근무')).strip())
+
+    roster_map = {}
+    reduced_fix_map = {}
+    for _, rr in roster.iterrows():
+        d = str(rr.get('date', '')).strip()
+        if d not in all_dates:
+            continue
+        nm = str(rr.get('name', '')).strip()
+        k = norm_name(nm)
+        car = str(rr.get('car', '')).strip()
+        is_sub = str(rr.get('is_sub', '')).strip().upper() in ('TRUE', 'Y', '1')
+        orig_fix = str(rr.get('orig_fix', '')).strip()
+        if k:
+            shift_names.setdefault(k, nm)
+            roster_map.setdefault((d, k), []).append(rr)
+        if car == '감차' or ((not is_sub) and is_reduction_target(d, rr.get('route', ''), rr.get('seq', ''), reduction_rules)):
+            fix_k = norm_name(orig_fix) if orig_fix else k
+            if fix_k:
+                reduced_fix_map.setdefault((d, fix_k), []).append(rr)
+
+    all_keys = sorted(set(shift_map.keys()) | set(roster_map.keys()))
+    match_work_am = 0
+    match_work_pm = 0
+    match_off = 0
+    reduction_separated = 0
+    real_mismatch = 0
+    mismatch_rows = []
+    detail_rows = []
+    driver_stats = {}
+
+    for d, k in all_keys:
+        disp_name = shift_names.get(k, k)
+        r_rows = roster_map.get((d, k), [])
+        s_code, s_exp = shift_map.get((d, k), ('', '비근무'))
+
+        active_rows = []
+        has_car_reduction = False
+        for rr in r_rows:
+            car = str(rr.get('car', '')).strip()
+            is_sub = str(rr.get('is_sub', '')).strip().upper() in ('TRUE', 'Y', '1')
+            is_red = (car == '감차') or ((not is_sub) and is_reduction_target(d, rr.get('route', ''), rr.get('seq', ''), reduction_rules))
+            if is_red:
+                has_car_reduction = True
+            else:
+                active_rows.append(rr)
+
+        # 3단계 감차 판정 규칙: ① 감차 고정기사 여부 → ② 타 차량 대운/배차 여부 → ③ 배치표 코드 대조
+        is_reduced_fix = (d, k) in reduced_fix_map or has_car_reduction
+        has_other_dispatch = len(active_rows) > 0
+        r_shifts = sorted({str(rr.get('shift', '')).strip() for rr in active_rows if str(rr.get('shift', '')).strip()})
+        r_label = "/".join(r_shifts) if r_shifts else ("감차" if has_car_reduction else "비근무")
+
+        ds = driver_stats.setdefault(disp_name, {'r_am': 0, 'r_pm': 0, 's_am': 0, 's_pm': 0})
+        if '오전' in r_shifts: ds['r_am'] += 1
+        if '오후' in r_shifts: ds['r_pm'] += 1
+        if s_exp == '오전': ds['s_am'] += 1
+        if s_exp == '오후': ds['s_pm'] += 1
+
+        if not has_other_dispatch and s_exp == '비근무':
+            if is_reduced_fix:
+                verdict = '감차 정상 분리'
+                reduction_separated += 1
+            else:
+                verdict = '양쪽 비근무'
+                match_off += 1
+        elif has_other_dispatch and s_exp in r_shifts:
+            verdict = '실운행 일치'
+            if s_exp == '오전': match_work_am += 1
+            elif s_exp == '오후': match_work_pm += 1
+        elif is_reduced_fix and (not has_other_dispatch) and s_exp in ('감차', '오전', '오후'):
+            verdict = '감차 정상 분리'
+            reduction_separated += 1
+        elif is_reduced_fix and has_other_dispatch and s_exp in ('감차', '비근무'):
+            verdict = '감차 정상 분리'
+            reduction_separated += 1
+        else:
+            verdict = '비감차 실제 불일치'
+            real_mismatch += 1
+            mismatch_rows.append({
+                '날짜': d, '이름': disp_name, '배차일지': r_label,
+                '배치표': s_code if s_code else s_exp, '판정': verdict,
+            })
+        detail_rows.append({
+            '날짜': d, '이름': disp_name, '배차일지': r_label,
+            '배치표': s_code if s_code else s_exp, '판정': verdict,
+        })
+
+    per_driver_rows = []
+    for nm, st_v in sorted(driver_stats.items()):
+        r_tot = st_v['r_am'] + st_v['r_pm']
+        s_tot = st_v['s_am'] + st_v['s_pm']
+        per_driver_rows.append({
+            '이름': nm,
+            '배차일지_오전': st_v['r_am'], '배차일지_오후': st_v['r_pm'], '배차일지_합계': r_tot,
+            '배치표_오전': st_v['s_am'], '배치표_오후': st_v['s_pm'], '배치표_합계': s_tot,
+            '차이': r_tot - s_tot,
+        })
+
+    df_warn = pd.DataFrame(warnings_list).drop_duplicates() if warnings_list else pd.DataFrame(columns=['날짜', '구분', '원본이름', '정제이름', '상세'])
+    return {
+        'summary': {
+            'total_person_days': len(all_keys),
+            'match_work_am': match_work_am,
+            'match_work_pm': match_work_pm,
+            'match_off': match_off,
+            'reduction_separated': reduction_separated,
+            'real_mismatch': real_mismatch,
+            'name_warning': len(df_warn),
+        },
+        'per_driver': pd.DataFrame(per_driver_rows),
+        'mismatches': pd.DataFrame(mismatch_rows),
+        'warnings': df_warn,
+        'details': pd.DataFrame(detail_rows),
+    }
