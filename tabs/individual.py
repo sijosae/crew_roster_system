@@ -14,9 +14,12 @@ def calculate_real_stats(df_work, reduction_rules, h_dict, target_name):
     for _, row in df_work.iterrows():
         shift = row['shift']
         car = str(row['car']).strip()
-        # [수정] 차량번호가 '감차'라고 적힌 게 아니면 모두 근무로 인정
-        if shift == '오전' and car != '감차': cnt_am += 1
-        elif shift == '오후' and car != '감차': cnt_pm += 1
+        is_sub = str(row.get('is_sub', '')).upper() in ['Y', 'TRUE']
+        is_reduced = (car == '감차') or ((not is_sub) and utils.is_reduction_target(str(row.get('date', '')).strip(), row.get('route', ''), row.get('seq', ''), reduction_rules))
+        if is_reduced:
+            continue
+        if shift == '오전': cnt_am += 1
+        elif shift == '오후': cnt_pm += 1
         
     return cnt_am, cnt_pm
 
@@ -193,34 +196,43 @@ def render_individual_calendar_tab():
                         p_plan = my_plan[my_plan['date'] == d_str] if not my_plan.empty else pd.DataFrame()
                         
                         rec_shift, rec_route, rec_seq, rec_car = "", "-", "-", "-"
+                        work_records_added = False
 
-                        # [Case 1] 실제 근무 기록 존재
+                        # [Case 1] 실제 근무 기록 존재 (전체 행 순회: 감차 규칙 연동 + 1인 2배차 다중 표시)
                         if not p_work.empty:
-                            w_row = p_work.iloc[0]
-                            is_sub = (str(w_row['is_sub']).upper() in ['Y', 'TRUE'])
-                            
-                            # 차량번호가 '감차'라고 적힌 경우만 휴무 처리
-                            if str(w_row['car']).strip() == "감차":
-                                cell_bg = "#00592D"
-                                txt_content = f"<div style='width:100%; text-align:center;'><div class='cal-badge' style='color:#ff4444; font-weight:bold; font-size:11px;'>🚫 감차휴무</div><div style='color:white; font-weight:bold; font-size:13px;'>휴무 {grp_txt}</div></div>"
-                                rec_shift = "휴무(감차)"
-                            else:
-                                # [핵심] 실제 근무 시 감차 여부 상관없이 근무 표시
-                                if w_row['shift'] == '오전': cell_bg = "#1e88e5"
-                                else: cell_bg = "#e53935"
-                                
-                                if is_sub:
-                                    if w_row['shift'] == '오전': cell_bg = "#1565C0"
-                                    else: cell_bg = "#EF6C00"
-                                
-                                sub_txt = "<span style='color:#FFEB3B; font-weight:bold;'>(대운)</span>" if is_sub else ""
-                                
-                                txt_content = f"<div style='width:100%; text-align:center; color:white;'><div style='font-size:14px; font-weight:bold;'>{w_row['route']}노선 {w_row['seq']}순번</div><div style='font-size:13px;'>{w_row['car']}</div><div style='font-size:14px; font-weight:bold; margin-top:2px;'>{w_row['shift']} {sub_txt} <span style='font-size:11px; font-weight:normal;'>{grp_txt}</span></div></div>"
-                                
-                                rec_shift = f"{w_row['shift']}" + (" (대운)" if is_sub else "")
-                                rec_route = w_row['route']
-                                rec_seq = w_row['seq']
-                                rec_car = w_row['car']
+                            work_blocks = []
+                            active_bgs = []
+                            for _, w_row in p_work.iterrows():
+                                is_sub = (str(w_row.get('is_sub', '')).upper() in ['Y', 'TRUE'])
+                                w_car = str(w_row.get('car', '')).strip()
+                                w_route = w_row.get('route', '')
+                                w_seq = w_row.get('seq', '')
+                                w_shift = w_row.get('shift', '')
+                                is_reduced = (w_car == "감차") or ((not is_sub) and utils.is_reduction_target(d_str, w_route, w_seq, reduction_rules))
+
+                                if is_reduced:
+                                    active_bgs.append("#00592D")
+                                    work_blocks.append(f"<div style='width:100%; text-align:center;'><div class='cal-badge' style='color:#ff4444; font-weight:bold; font-size:11px;'>🚫 감차휴무</div><div style='color:white; font-weight:bold; font-size:13px;'>휴무 {grp_txt}</div></div>")
+                                    w_rec_shift, w_rec_route, w_rec_seq, w_rec_car = "휴무(감차)", "-", "-", "-"
+                                else:
+                                    if is_sub:
+                                        active_bgs.append("#1565C0" if w_shift == '오전' else "#EF6C00")
+                                    else:
+                                        active_bgs.append("#1e88e5" if w_shift == '오전' else "#e53935")
+                                    sub_txt = "<span style='color:#FFEB3B; font-weight:bold;'>(대운)</span>" if is_sub else ""
+                                    work_blocks.append(f"<div style='width:100%; text-align:center; color:white;'><div style='font-size:14px; font-weight:bold;'>{w_route}노선 {w_seq}순번</div><div style='font-size:13px;'>{w_car}</div><div style='font-size:14px; font-weight:bold; margin-top:2px;'>{w_shift} {sub_txt} <span style='font-size:11px; font-weight:normal;'>{grp_txt}</span></div></div>")
+                                    w_rec_shift = f"{w_shift}" + (" (대운)" if is_sub else "")
+                                    w_rec_route, w_rec_seq, w_rec_car = w_route, w_seq, w_car
+
+                                daily_records.append({
+                                    '날짜': d_str, '요일': weekday_str, '조': grp,
+                                    '근무구분': w_rec_shift, '노선': w_rec_route, '순번': w_rec_seq, '차량번호': w_rec_car
+                                })
+                                work_records_added = True
+
+                            non_reduced_bgs = [bg for bg in active_bgs if bg != "#00592D"]
+                            cell_bg = non_reduced_bgs[0] if non_reduced_bgs else (active_bgs[0] if active_bgs else "transparent")
+                            txt_content = "<hr style='margin:4px 0; border:0; border-top:1px solid rgba(255,255,255,0.4); width:100%;'/>".join(work_blocks)
 
                         # [Case 2] 계획(스케줄)만 있는 경우
                         elif not p_plan.empty:
@@ -263,10 +275,11 @@ def render_individual_calendar_tab():
                             {txt_content}
                         </div>""", unsafe_allow_html=True)
                         
-                        daily_records.append({
-                            '날짜': d_str, '요일': weekday_str, '조': grp,
-                            '근무구분': rec_shift, '노선': rec_route, '순번': rec_seq, '차량번호': rec_car
-                        })
+                        if not work_records_added:
+                            daily_records.append({
+                                '날짜': d_str, '요일': weekday_str, '조': grp,
+                                '근무구분': rec_shift, '노선': rec_route, '순번': rec_seq, '차량번호': rec_car
+                            })
 
         st.divider()
         st.markdown("### 📋 월간 상세 근무 이력")
