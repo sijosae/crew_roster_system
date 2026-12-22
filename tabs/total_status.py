@@ -90,18 +90,39 @@ def get_stats_optimized(date_str, drivers_list, today_schedules_records, history
     short_text = f"총 {total} / 전 {am_cnt} / 후 {pm_cnt}"
     return full_text, short_text
 
+def resolve_overlapping_schedules(df_sched):
+    """동일 승무원/동일 날짜에 '휴무'와 '하계'가 함께 있으면 '하계'를 우선 남긴다.
+    타 사유(휴직/경조사/징계 등)가 겹치는 경우는 기존 동작을 유지한다.
+    """
+    if df_sched is None or df_sched.empty:
+        return df_sched
+    if not {'name', 'date', 'type'}.issubset(df_sched.columns):
+        return df_sched
+    norm_names = df_sched['name'].astype(str).map(utils.norm_name)
+    dates = df_sched['date'].astype(str)
+    types = df_sched['type'].astype(str).str.strip()
+    summer_keys = set(zip(norm_names[types == '하계'], dates[types == '하계']))
+    if not summer_keys:
+        return df_sched
+    drop_mask = (types == '휴무') & pd.Series(
+        [(n, d) in summer_keys for n, d in zip(norm_names, dates)],
+        index=df_sched.index
+    )
+    return df_sched.loc[~drop_mask].copy()
+
 def get_streak_info(full_schedule_map, p_name, p_date_str, p_type):
     p_name = utils.norm_name(p_name)  # full_schedule_map도 정규화된 이름을 키로 씀
     if (p_name, p_date_str) not in full_schedule_map: return "", "", ""
     curr = datetime.strptime(p_date_str, "%Y-%m-%d")
     start_date, end_date = curr, curr
+    # 사유가 달라도 연속된 날짜면 하나의 연속 바로 이어지도록 날짜 연속성만 확인
     while True:
         prev_d = (start_date - timedelta(days=1)).strftime("%Y-%m-%d")
-        if (p_name, prev_d) in full_schedule_map and full_schedule_map[(p_name, prev_d)] == p_type: start_date -= timedelta(days=1)
+        if (p_name, prev_d) in full_schedule_map: start_date -= timedelta(days=1)
         else: break
     while True:
         next_d = (end_date + timedelta(days=1)).strftime("%Y-%m-%d")
-        if (p_name, next_d) in full_schedule_map and full_schedule_map[(p_name, next_d)] == p_type: end_date += timedelta(days=1)
+        if (p_name, next_d) in full_schedule_map: end_date += timedelta(days=1)
         else: break
     duration = (end_date - start_date).days + 1
     prefix, suffix = "", ""
@@ -130,7 +151,7 @@ def calculate_layout_rows(df_month):
             row = df_sorted.iloc[i]
             pd_date = datetime.strptime(c_end, "%Y-%m-%d")
             cd = datetime.strptime(row['date'], "%Y-%m-%d")
-            if row['_name_key'] == c_key and row['type'] == c_type and (cd - pd_date).days == 1:
+            if row['_name_key'] == c_key and (cd - pd_date).days == 1:
                 c_end = row['date']
                 c_recs.append(row)
             else:
@@ -455,13 +476,15 @@ def _render_total_view(input_func=None):
             st.error(f"❌ 데이터 로딩 중 오류가 발생했습니다: {e}")
             st.stop()
 
-    df_month = df[df['date'].astype(str).str.startswith(f"{year}-{month:02d}")] if not df.empty else pd.DataFrame()
+    # 동일 날짜에 휴무와 하계가 함께 등록된 경우 하계를 우선 표시
+    df_resolved = resolve_overlapping_schedules(df)
+    df_month = df_resolved[df_resolved['date'].astype(str).str.startswith(f"{year}-{month:02d}")] if not df_resolved.empty else pd.DataFrame()
 
     full_schedule_map = {}
-    if not df.empty:
+    if not df_resolved.empty:
         # [최적화] iterrows() 대신 zip으로 순회 (7천+행 규모라 Series 생성 비용을 피함)
         # [수정] get_streak_info와 짝을 맞춰 정규화된 이름을 키로 씀
-        for n, d, t in zip(df['name'], df['date'].astype(str), df['type']):
+        for n, d, t in zip(df_resolved['name'], df_resolved['date'].astype(str), df_resolved['type']):
             full_schedule_map[(utils.norm_name(n), d)] = t
 
     df_events_month = df_events[df_events['date'].astype(str).str.startswith(f"{year}-{month:02d}")] if not df_events.empty else pd.DataFrame()
@@ -544,7 +567,7 @@ def _render_total_view(input_func=None):
                 if period_text: n_txt += f" {period_text}"
                 
                 sub_txt = f"<div style='font-size:9px; opacity:0.9;'>{orig_mk}{n_txt}</div>"
-                html += f"<div class='schedule-bar bar-single' style='background:{col}; border:3px solid #222; color:white;' title='원래: {orig} ({grp})'>{inner}{sub_txt}</div>"
+                html += f"<div class='schedule-bar bar-single' style='background:{col}; border:3px solid #222; color:white;' title='{row['type']} ({d_str}) | 원래: {orig} ({grp})'>{inner}{sub_txt}</div>"
         
         html += '</div>'
         return html
@@ -585,7 +608,7 @@ def _render_total_view(input_func=None):
                         elif it['is_end']: cls = "bar-end"; b_style="border-top:3px solid #222; border-bottom:3px solid #222; border-right:3px solid #222;"
                         else: cls = "bar-mid"; b_style="border-top:3px solid #222; border-bottom:3px solid #222;"
                         
-                    h_html += f"<div class='schedule-bar {cls}' style='background:{col}; {b_style} color:white;'>{inner}{sub}</div>"
+                    h_html += f"<div class='schedule-bar {cls}' style='background:{col}; {b_style} color:white;' title='{row['type']} ({d_str}) | 원래: {orig} ({grp})'>{inner}{sub}</div>"
                 else: h_html += "<div class='schedule-spacer'></div>"
             h_html += "</div>"
         h_html += "</div>"
