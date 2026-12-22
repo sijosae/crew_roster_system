@@ -580,7 +580,7 @@ def validate_driver_names(name_list):
 
 # [추가] 같은 사람이 같은 날짜에 이미 휴무 등록이 되어있는데 또 등록되는 걸 막기 위한 검증.
 # (겹치는 (이름, 날짜) 목록을 반환 - 비어있으면 중복 없음)
-def check_duplicate_schedule(name_list, start, end):
+def check_duplicate_schedule(name_list, start, end, new_type=None):
     df = load_data("schedules")
     if df.empty:
         return []
@@ -588,6 +588,13 @@ def check_duplicate_schedule(name_list, start, end):
     date_strs = set(d.strftime("%Y-%m-%d") for d in dates)
     name_set = set(norm_name(n) for n in name_list)
     dup_df = df[df['name'].astype(str).map(norm_name).isin(name_set) & df['date'].astype(str).isin(date_strs)]
+    # [수정] 휴무 ↔ 하계 공존 등록은 허용(휴무현황에서 하계 우선 표시)하고,
+    # 동일 사유 중복이나 타 사유 중복은 기존대로 차단함.
+    if new_type is not None:
+        new_t = str(new_type).strip()
+        if new_t in ("휴무", "하계"):
+            coexist_target = "하계" if new_t == "휴무" else "휴무"
+            dup_df = dup_df[dup_df['type'].astype(str).str.strip() != coexist_target]
     return [(row['name'], row['date']) for _, row in dup_df.iterrows()]
 
 def save_range_batch(name_list, start, end, type, shift, note):
