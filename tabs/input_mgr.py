@@ -34,7 +34,7 @@ def _render_quick_schedule(modal_slot):
         if names_str and len(rng) > 0:
             lst = [n.strip() for n in names_str.replace(',', '\n').split('\n') if n.strip()]
             invalid = utils.validate_driver_names(lst)
-            dup = utils.check_duplicate_schedule(lst, rng[0], rng[-1]) if not invalid else []
+            dup = utils.check_duplicate_schedule(lst, rng[0], rng[-1], new_type=typ) if not invalid else []
             if invalid:
                 st.error(f"🚨 등록되지 않은 승무원입니다: {', '.join(invalid)}")
             elif dup:
@@ -113,7 +113,7 @@ def _render_leave_register():
             if names_str and len(rng) > 0:
                 lst = [n.strip() for n in names_str.split('\n') if n.strip()]
                 invalid = utils.validate_driver_names(lst)
-                dup = utils.check_duplicate_schedule(lst, rng[0], rng[-1]) if not invalid else []
+                dup = utils.check_duplicate_schedule(lst, rng[0], rng[-1], new_type=typ) if not invalid else []
                 if invalid:
                     st.error(f"🚨 등록되지 않은 승무원입니다: {', '.join(invalid)}")
                 elif dup:
