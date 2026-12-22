@@ -60,33 +60,54 @@ def _render_quick_input_button(input_func):
                 else:
                     st.warning("입력 기능 로드 실패")
 
+NON_WORK_TYPES = {"휴무", "하계", "교육", "경조사", "병가", "휴직", "징계", "당일 해지", "기타"}
+
+def _norm_date_str(val):
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return ""
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "nat", "-"):
+        return ""
+    dt = pd.to_datetime(s, errors="coerce")
+    if pd.isna(dt):
+        return ""
+    return dt.strftime("%Y-%m-%d")
+
 def get_stats_optimized(date_str, drivers_list, today_schedules_records, history_dict):
     # [최적화] drivers_list/today_schedules_records는 렌더링 시작 시 한 번만 만든 일반 파이썬
     # list-of-dict임 (호출부 참고). iterrows()는 매 호출마다 pandas Series를 새로 만들어 느리므로,
     # 이 함수(달력 하루당 1회, 한 달이면 최대 31번 호출)에서는 가벼운 리스트 순회만 하도록 함.
-    active_drivers_list = [dr['name'] for dr in drivers_list if not (dr['resigned_date'] and date_str > dr['resigned_date'])]
+    active_drivers_list = [
+        dr['name'] for dr in drivers_list
+        if (not dr.get('hire_date') or dr['hire_date'] <= date_str)
+        and (not dr.get('resigned_date') or date_str <= dr['resigned_date'])
+    ]
 
     total = len(active_drivers_list)
     am_cnt, pm_cnt, off_cnt = 0, 0, 0
     manual_map = {}
     for row in today_schedules_records:
         # [수정] 이름 대소문자가 달라도 같은 사람으로 인식하도록 정규화된 이름을 키로 씀
-        manual_map[utils.norm_name(row['name'])] = (row['type'], row.get('shift', '자동'))
+        manual_map[utils.norm_name(row['name'])] = (str(row.get('type', '')).strip(), str(row.get('shift', '자동')).strip())
 
     for name in active_drivers_list:
         final_shift = None
-        if utils.norm_name(name) in manual_map:
-            typ, sft = manual_map[utils.norm_name(name)]
-            if typ == '휴무': final_shift = '휴무'
-            elif sft and sft != '자동': final_shift = sft
+        key = utils.norm_name(name)
+        if key in manual_map:
+            typ, sft = manual_map[key]
+            if typ in NON_WORK_TYPES:
+                final_shift = '휴무'
+            elif sft and sft != '자동':
+                final_shift = sft
         if not final_shift:
             grp = utils.get_group_from_dict(history_dict, name, date_str)
             if grp: final_shift = utils.calculate_auto_shift(grp, date_str)
         if final_shift == '오전': am_cnt += 1
         elif final_shift == '오후': pm_cnt += 1
         elif final_shift == '휴무': off_cnt += 1
-            
-    full_text = f"총 {total}명 (오전:{am_cnt}, 오후:{pm_cnt}, 휴무:{off_cnt})"
+
+    active_work = am_cnt + pm_cnt
+    full_text = f"총원 {total}명 / 현재원 {active_work}명 (오전:{am_cnt}, 오후:{pm_cnt}, 휴무/비근무:{off_cnt})"
     short_text = f"총 {total} / 전 {am_cnt} / 후 {pm_cnt}"
     return full_text, short_text
 
@@ -492,13 +513,16 @@ def _render_total_view(input_func=None):
     # [최적화] 하루 렌더링(get_day_html)마다 반복 호출되는 get_stats_optimized가
     # DataFrame.iterrows()를 매번 새로 돌지 않도록, 여기서 딱 한 번만 일반 리스트로 변환해둠
     if not all_drivers.empty:
-        if 'resigned_date' in all_drivers.columns:
-            drivers_list = [
-                {'name': n, 'resigned_date': str(r).strip() if r else ''}
-                for n, r in zip(all_drivers['name'], all_drivers['resigned_date'])
-            ]
-        else:
-            drivers_list = [{'name': n, 'resigned_date': ''} for n in all_drivers['name']]
+        hire_series = all_drivers['hire_date'] if 'hire_date' in all_drivers.columns else [''] * len(all_drivers)
+        resign_series = all_drivers['resigned_date'] if 'resigned_date' in all_drivers.columns else [''] * len(all_drivers)
+        drivers_list = [
+            {
+                'name': n,
+                'hire_date': _norm_date_str(h),
+                'resigned_date': _norm_date_str(r),
+            }
+            for n, h, r in zip(all_drivers['name'], hire_series, resign_series)
+        ]
     else:
         drivers_list = []
 
@@ -506,9 +530,12 @@ def _render_total_view(input_func=None):
     if not group_history_df.empty:
         for _, row in group_history_df.iterrows():
             # [수정] utils.get_group_from_dict과 짝을 맞춰 정규화된 이름을 키로 씀
+            s_date = _norm_date_str(row['start_date'])
+            if not s_date:
+                continue
             key = utils.norm_name(row['driver_name'])
             if key not in history_dict: history_dict[key] = []
-            history_dict[key].append((row['start_date'], row['group_name']))
+            history_dict[key].append((s_date, row['group_name']))
         for k in history_dict: history_dict[k].sort(key=lambda x:x[0], reverse=True)
 
     _, last_day = calendar.monthrange(year, month)
