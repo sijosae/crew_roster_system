@@ -650,20 +650,96 @@ def _render_total_view(input_func=None):
                     if d == 0: st.markdown("<div class='calendar-day-box' style='background:#f8f9fa;'></div>", unsafe_allow_html=True)
                     else: st.markdown(get_day_html(d, False), unsafe_allow_html=True)
 
-    # [추가] 관리자 전용 메모장 (하단 배치)
+    # [추가] 관리자 전용 메모장 (하단 배치 - 2열 그리드 UI)
     if st.session_state.get('auth_status') == 'admin':
         st.divider()
-        st.subheader("🔒 관리자 전용 메모 (징계/중요사항)")
+        st.subheader("🔒 관리자 전용 메모 (징계/중요사항 및 추가 메모)")
         st.info("이 내용은 DB에 저장되며, 관리자에게만 보입니다.")
-        
-        # 메모 로드
+
+        # A1(기존 중요사항 메모) 및 A2:B(추가 메모 목록) 로드
         current_memo = utils.get_admin_memo()
-        
-        # 텍스트 에디터
-        new_memo = st.text_area("내용 입력", value=current_memo, height=150, key="admin_memo_area")
-        
-        if st.button("메모 저장", type="primary"):
-            with st.spinner("저장 중..."):
-                utils.save_admin_memo(new_memo)
-            st.success("저장되었습니다.")
-            st.rerun(scope="fragment")
+        extra_memos = utils.get_admin_extra_memos()
+
+        # 2열 그리드: 기존 중요사항 메모 + 추가 메모 카드 배치
+        grid_cols = st.columns(2)
+
+        with grid_cols[0]:
+            with st.container(border=True):
+                st.markdown("**📌 중요사항 메모 (기본)**")
+                new_memo = st.text_area(
+                    "내용 입력",
+                    value=current_memo,
+                    height=180,
+                    key="admin_memo_area",
+                    label_visibility="collapsed",
+                )
+                if st.button("기본 메모 저장", type="primary", key="save_admin_main_memo_btn", use_container_width=True):
+                    with st.spinner("저장 중..."):
+                        utils.save_admin_memo(new_memo)
+                    st.success("기본 메모가 저장되었습니다.")
+                    st.rerun(scope="fragment")
+
+        for i, item in enumerate(extra_memos):
+            col_idx = (i + 1) % 2
+            with grid_cols[col_idx]:
+                with st.container(border=True):
+                    m_title = st.text_input(
+                        "제목",
+                        value=item.get("title", ""),
+                        key=f"admin_extra_title_{i}",
+                        placeholder="메모 제목",
+                    )
+                    m_content = st.text_area(
+                        "내용",
+                        value=item.get("content", ""),
+                        height=120,
+                        key=f"admin_extra_content_{i}",
+                        label_visibility="collapsed",
+                    )
+                    btn_c1, btn_c2 = st.columns(2)
+                    with btn_c1:
+                        if st.button("저장", key=f"save_extra_memo_{i}", use_container_width=True):
+                            updated = [dict(x) for x in extra_memos]
+                            updated[i] = {"title": m_title.strip(), "content": m_content}
+                            with st.spinner("저장 중..."):
+                                utils.save_admin_extra_memos(updated)
+                            st.success("저장되었습니다.")
+                            st.rerun(scope="fragment")
+                    with btn_c2:
+                        if st.button("삭제", key=f"del_extra_memo_{i}", use_container_width=True):
+                            updated = [dict(x) for j, x in enumerate(extra_memos) if j != i]
+                            with st.spinner("삭제 중..."):
+                                utils.save_admin_extra_memos(updated)
+                            st.success("삭제되었습니다.")
+                            st.rerun(scope="fragment")
+
+        # 새 추가 메모 등록 카드 (다음 빈 칸에 배치)
+        next_col = (len(extra_memos) + 1) % 2
+        with grid_cols[next_col]:
+            with st.container(border=True):
+                st.markdown("**➕ 새 메모 추가**")
+                new_extra_title = st.text_input(
+                    "새 메모 제목",
+                    key="new_admin_extra_title",
+                    placeholder="예: 공지사항, 확인 필요 항목",
+                )
+                new_extra_content = st.text_area(
+                    "새 메모 내용",
+                    height=120,
+                    key="new_admin_extra_content",
+                    placeholder="내용을 입력하세요...",
+                    label_visibility="collapsed",
+                )
+                if st.button("메모 추가", type="primary", key="add_admin_extra_memo_btn", use_container_width=True):
+                    if not new_extra_title.strip() and not new_extra_content.strip():
+                        st.warning("제목 또는 내용을 입력해 주세요.")
+                    else:
+                        updated = [dict(x) for x in extra_memos]
+                        updated.append({
+                            "title": new_extra_title.strip(),
+                            "content": new_extra_content,
+                        })
+                        with st.spinner("추가 중..."):
+                            utils.save_admin_extra_memos(updated)
+                        st.success("새 메모가 추가되었습니다.")
+                        st.rerun(scope="fragment")
